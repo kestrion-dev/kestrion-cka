@@ -245,6 +245,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: ingress-multipath
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: "/"
 spec:
   ingressClassName: nginx
   rules:
@@ -268,14 +270,20 @@ spec:
 EOF
 ```
 
-Usa la misma IP de nodo y el mismo puerto HTTP obtenidos en 7.2, sustituyéndolos por los tuyos:
+Nota: Ingress NGINX no modifica automáticamente la URL solicitada. Como ambas aplicaciones usan la imagen estándar nginx:1.25, que sirve su página inicial desde `/`, es necesario utilizar la anotación `nginx.ingress.kubernetes.io/rewrite-target: "/"` para que las peticiones `/tienda` y `/api` lleguen al backend como `/`. Sin ella, el backend recibiría `/tienda` o `/api`, rutas que no existen en nginx, y respondería 404.
+
+Usa la misma IP de nodo de 7.2, sustituyéndola por la tuya. El puerto HTTP se extrae aquí por el nombre del puerto del Service, en lugar de por su posición:
 
 ```bash exec
-curl -H "Host: multi.local" http://172.16.46.128:31080/tienda
-curl -H "Host: multi.local" http://172.16.46.128:31080/api
+PORT=$(kubectl get svc -n ingress-nginx ingress-nginx-controller \
+  -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}')
+
+curl -H "Host: multi.local" http://172.16.46.128:$PORT/tienda
+
+curl -H "Host: multi.local" http://172.16.46.128:$PORT/api
 ```
 
-Ambas rutas responden, dirigidas a Services distintos desde el mismo host.
+Ambas peticiones devuelven `Welcome to nginx!`, dirigidas a Services distintos desde el mismo host.
 
 ### 7.4 TLS en Ingress
 
@@ -290,7 +298,7 @@ kubectl apply -f - <<'EOF'
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: ingress-tienda-tls
+  name: ingress-tienda
 spec:
   ingressClassName: nginx
   tls:
@@ -310,6 +318,8 @@ spec:
               number: 80
 EOF
 ```
+
+El manifiesto reutiliza el nombre `ingress-tienda`, así que `kubectl apply` actualiza el Ingress de 7.2 añadiéndole TLS, en lugar de crear uno nuevo. No crees un segundo Ingress con el mismo host y path: el webhook de admisión de ingress-nginx lo rechaza porque ya están definidos en otro Ingress. Desde este momento `tienda.local` redirige el HTTP a HTTPS con un `308`, así que las pruebas se hacen por HTTPS.
 
 Usa la misma IP de nodo de 7.2. El puerto HTTPS es el segundo del Service del controller (`443:<puerto>/TCP`); extráelo con:
 
@@ -351,8 +361,12 @@ httproutes                 gateway.networking.k8s.io/v1   true         HTTPRoute
 Instalar el controller, NGINX Gateway Fabric, vía Helm, mismo patrón de M06:
 
 ```bash exec
-helm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --create-namespace -n nginx-gateway --set nginx.service.type=NodePort
+helm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --create-namespace -n nginx-gateway \
+  --set nginx.service.type=NodePort \
+  --set nginx.service.externalTrafficPolicy=Cluster
 ```
+
+`nginx.service.externalTrafficPolicy=Cluster` es necesario: el valor por defecto del chart es `Local`, con el que el NodePort del Gateway solo responde en los nodos que tienen un pod suyo y en el resto la conexión se queda esperando. Con `Cluster` responde en todos los nodos, como el NodePort de M10.
 
 ```bash exec
 kubectl get pods -n nginx-gateway
@@ -397,7 +411,7 @@ kubectl get gateway gateway-principal
 
 ```text output
 NAME                CLASS   ADDRESS   PROGRAMMED   AGE
-gateway-principal   nginx             True         10s
+gateway-principal   nginx   10.96.40.182   True         10s
 ```
 
 ```bash exec
@@ -431,20 +445,41 @@ NAME            HOSTNAMES
 route-tienda    ["tienda-gw.local"]
 ```
 
-Probar el enrutamiento, extrayendo primero el NodePort real asignado al Service del Gateway Fabric:
+Probar el enrutamiento. NGINX Gateway Fabric crea un Service propio por cada Gateway, en el mismo namespace que el Gateway y con el nombre `<gateway>-nginx`: aquí se llama `gateway-principal-nginx` y vive en `default`, no en `nginx-gateway` (en ese namespace solo queda el Service interno del control plane):
 
 ```bash exec
-kubectl get svc -n nginx-gateway -o jsonpath='{.items[0].spec.ports[0].nodePort}'
+kubectl get svc gateway-principal-nginx
 ```
 
 ```text output
-31280
+NAME                      TYPE       CLUSTER-IP     PORT(S)
+gateway-principal-nginx   NodePort   10.96.40.182   80:30950/TCP
 ```
 
-Usar ese puerto real en la petición de prueba:
+Extraer su NodePort real, que será distinto en tu cluster:
 
 ```bash exec
-curl -H "Host: tienda-gw.local" http://172.16.46.128:31280
+kubectl get svc gateway-principal-nginx -o jsonpath='{.spec.ports[0].nodePort}'
+```
+
+```text output
+30950
+```
+
+Este Service usa `externalTrafficPolicy: Cluster`, fijado en 7.5, así que su NodePort responde en todos los nodos. Compruébalo:
+
+```bash exec
+kubectl get svc gateway-principal-nginx -o jsonpath='{.spec.externalTrafficPolicy}{"\n"}'
+```
+
+```text output
+Cluster
+```
+
+Usa la IP de cualquier nodo, como en 7.2, y el puerto real. Sustituye ambos por los tuyos:
+
+```bash exec
+curl -H "Host: tienda-gw.local" http://172.16.46.128:30950
 ```
 
 ### 7.7 TLS con Gateway API
@@ -522,6 +557,20 @@ kubectl get httproute route-tienda-migrada -o jsonpath='{.status.parents[0].cond
 ```
 
 Accepted en True confirma que el Gateway aceptó la ruta; ResolvedRefs en True confirma que el Service referenciado existe y fue resuelto correctamente.
+
+Para comprobar que ambos mecanismos responden igual, prueba el mismo host contra cada uno. El Ingress tiene TLS desde 7.4, así que se prueba por HTTPS en el puerto `https` de ingress-nginx; el Gateway, por HTTP en su propio puerto. Sustituye la IP por la tuya:
+
+```bash exec
+PORT_ING=$(kubectl get svc -n ingress-nginx ingress-nginx-controller \
+  -o jsonpath='{.spec.ports[?(@.name=="https")].nodePort}')
+PORT_GW=$(kubectl get svc gateway-principal-nginx -o jsonpath='{.spec.ports[0].nodePort}')
+
+curl -k -H "Host: tienda.local" https://172.16.46.128:$PORT_ING
+
+curl -H "Host: tienda.local" http://172.16.46.128:$PORT_GW
+```
+
+Ambas peticiones devuelven `Welcome to nginx!`.
 
 Paso 5, una vez confirmado el comportamiento equivalente, eliminar el Ingress original:
 
@@ -662,13 +711,13 @@ Las peticiones al host configurado en el Ingress devuelven 404, aunque el Servic
 Diagnóstico paso a paso:
 
 ```bash exec
-kubectl describe ingress ingress-tienda
+kubectl describe ingress ingress-multipath
 ```
 
-Revisar la sección Rules y confirmar que el host y el path de la petición coinciden exactamente con lo configurado, incluidas mayúsculas, ya que los hosts en Ingress son case-sensitive en la práctica de la mayoría de implementaciones.
+Revisar la sección Rules y confirmar que el host y el path de la petición coinciden con lo configurado; un error de escritura en cualquiera de los dos produce el 404. El host no distingue mayúsculas de minúsculas.
 
 ```bash exec
-kubectl get ingress ingress-tienda -o jsonpath='{.spec.ingressClassName}'
+kubectl get ingress ingress-multipath -o jsonpath='{.spec.ingressClassName}'
 kubectl get ingressclass
 ```
 
@@ -733,7 +782,7 @@ Entorno principal: cluster kubeadm de 3 nodos. Ambos mecanismos, Ingress y Gatew
 Limpieza del módulo:
 
 ```bash exec
-kubectl delete ingress ingress-multipath ingress-tienda-tls ingress-blog
+kubectl delete ingress ingress-multipath ingress-blog
 kubectl delete gateway gateway-principal gateway-tls gateway-blog
 kubectl delete httproute route-tienda route-tienda-migrada route-blog
 kubectl delete deployment app-tienda app-api app-blog

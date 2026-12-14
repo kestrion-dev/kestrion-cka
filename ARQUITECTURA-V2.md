@@ -1268,7 +1268,12 @@ Cada hallazgo se documentará antes de ampliar el trabajo. Ejecutar esta fase re
 ### 2026-11-16 — Aclaración de IP y puerto en M11
 
 - 7.2, 7.3 y HTTPS: añadidos `kubectl get nodes -o wide` y `jsonpath` del NodePort real, con explicación del flag `Host`. Aplicado en `M11-Ingress-Gateway-API-Exposicion-Servicios.md` y `src/content/modulos/ingress-gateway-api.md`.
-- Sin ejecución en cluster. Sin commit.
+- 7.3: añadida la anotación `rewrite-target: "/"` al Ingress multipath (sin ella, 404) con su nota explicativa y `PORT` extraído por nombre.
+- 7.6: el Service del Gateway es `gateway-principal-nginx` en `default` (NGF 2.x crea uno por Gateway), no en `nginx-gateway`; comprobado por el propietario en su lab. Salida de `get gateway` con ADDRESS real.
+- 7.4: `ingress-tienda-tls` fallaba (webhook rechaza mismo host y path); ahora se actualiza `ingress-tienda` con TLS y se ajusta la limpieza.
+- 7.5, 7.6 y lab guiado paso 4: NGF crea el Service con `externalTrafficPolicy: Local` por defecto (NodePort solo responde en el nodo del pod); el lab fija `Cluster` por Helm. Probado por el propietario: 200 por worker1 y worker2. Añadido `curl` de comparación Ingress (HTTPS) y Gateway.
+- Caso 1 de troubleshooting: usa `ingress-multipath` (`ingress-tienda` se borra en el lab guiado); retirada la afirmación falsa de hosts case-sensitive (probado: host y path en mayúsculas dan 200 con `rewrite-target`).
+- Pendiente de revisar en M11: lab cronometrado sin ejecutar, `gateway-tls` sin probar, nota de retiro de ingress-nginx. Sin commit.
 
 ### Estado para continuar
 
