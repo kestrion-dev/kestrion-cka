@@ -1282,6 +1282,11 @@ Cada hallazgo se documentará antes de ampliar el trabajo. Ejecutar esta fase re
 - El punto 7.5 usa el FQDN para la consulta entre namespaces con BusyBox en ambas versiones.
 - Alineados el checkpoint, el laboratorio cronometrado y troubleshooting con el uso del FQDN en BusyBox.
 
+### 2026-12-17 — Laboratorio guiado de M13 verificado
+
+- El propietario reprodujo `CrashLoopBackOff` con `forward . 10.96.0.10`, confirmó `plugin/loop` en los logs y recuperó ambas réplicas al restaurar el Corefile. Una prueba anterior con el mismo `forward` dejó los pods en `Running`, así que el fallo es un resultado posible.
+- En ambas versiones de M13 se aclaró el uso del FQDN con BusyBox, el ajuste de `ndots` con `ClusterFirst` y el resultado variable del laboratorio.
+
 ### Estado para continuar
 
 V2 en producción. Último commit local de `main`: `7fb08f4` (2026-09-15), coincidente con la referencia local `origin/main`. Arquitectura completa y verificada, Cloudflare confirmado operativo en la revisión de septiembre. Pendiente: revisar los usos de `crictl` sin `sudo` en M02, M03, M15 y M16 (ver nota arriba); seguir con la revisión práctica de M06 en curso y del resto de módulos si el propietario encuentra más discrepancias al estudiar.

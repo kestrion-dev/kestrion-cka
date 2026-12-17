@@ -56,7 +56,7 @@ Todo pod, salvo que se configure lo contrario, recibe automáticamente un `/etc/
 
 ### 5.3 Convenciones de nombres DNS
 
-Un Service recibe un nombre DNS con el patrón `<nombre-service>.<namespace>.svc.cluster.local`. Dentro del mismo namespace que el pod que consulta, el nombre corto, sin namespace ni sufijo, ya resuelve correctamente, gracias a los dominios de búsqueda, search domains, que Kubernetes agrega automáticamente al `/etc/resolv.conf` de cada pod. Desde otro namespace, hace falta al menos `<nombre-service>.<namespace>`, como ya viste en M12.
+Un Service recibe un nombre DNS con el patrón `<nombre-service>.<namespace>.svc.cluster.local`. Dentro del mismo namespace que el pod que consulta, el nombre corto, sin namespace ni sufijo, ya resuelve correctamente, gracias a los dominios de búsqueda, search domains, que Kubernetes agrega automáticamente al `/etc/resolv.conf` de cada pod. Desde otro namespace, `<nombre-service>.<namespace>` basta si el resolvedor añade el sufijo `svc.cluster.local`. El `nslookup` de BusyBox del laboratorio consulta los nombres con punto tal como se escriben. Con esa herramienta, usa el FQDN.
 
 Un pod individual detrás de un Headless Service, visto en M07, recibe además su propio registro DNS individual, con el patrón `<nombre-pod>.<nombre-service>.<namespace>.svc.cluster.local`, resolviendo directamente a la IP de ESE pod específico, no a un balanceo entre varios.
 
@@ -304,7 +304,7 @@ Si el StatefulSet de M07 ya fue eliminado en la limpieza de ese módulo, recrear
 
 ## 8. Laboratorio guiado
 
-Objetivo: diagnosticar y resolver el caso de troubleshooting más citado de CoreDNS en producción: un loop de resolución que provoca CrashLoopBackOff.
+El objetivo es diagnosticar y corregir un bucle de reenvío en CoreDNS que puede provocar `CrashLoopBackOff`.
 
 Paso 1, entender la causa antes de reproducirla. El plugin `loop`, visto en 5.4, detecta cuando CoreDNS reenvía una consulta hacia sí mismo indefinidamente, típicamente porque el `/etc/resolv.conf` del NODO, no del pod, apunta de vuelta a la IP del propio CoreDNS, por ejemplo si el nodo usa `systemd-resolved` con una configuración de loopback local mal propagada al contenedor de CoreDNS.
 
@@ -320,11 +320,13 @@ coredns-6f9c8d7b5-4kxlq    1/1     Running
 coredns-6f9c8d7b5-9p2wr    1/1     Running
 ```
 
-Paso 3, simular la causa raíz, forzando temporalmente que el Corefile reenvíe hacia la propia IP del Service kube-dns, un bucle directo:
+Paso 3. Consulta la ClusterIP de `kube-dns` para reenviar temporalmente las consultas al propio Service.
 
 ```bash exec
 kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}'
 ```
+
+El ejemplo usa `10.96.0.10`. Si tu Service tiene otra IP, ajusta el `forward` del parche. La sonda de `loop` pasa por el Service, así que puede llegar a otra réplica o quedarse sin un endpoint listo durante el arranque. Por eso el fallo puede variar entre ejecuciones.
 
 ```bash exec
 kubectl patch configmap coredns -n kube-system --type=json -p='[{"op":"replace","path":"/data/Corefile","value":".:53 {\n    errors\n    health\n    ready\n    kubernetes cluster.local in-addr.arpa ip6.arpa {\n       pods insecure\n       fallthrough in-addr.arpa ip6.arpa\n       ttl 30\n    }\n    forward . 10.96.0.10\n    cache 30\n    loop\n    reload\n    loadbalance\n}\n"}]'
@@ -332,7 +334,7 @@ kubectl patch configmap coredns -n kube-system --type=json -p='[{"op":"replace",
 kubectl rollout restart deployment coredns -n kube-system
 ```
 
-Paso 4, observar el síntoma:
+Paso 4. Observa si los pods entran en `CrashLoopBackOff`.
 
 ```bash exec
 kubectl get pods -n kube-system -l k8s-app=kube-dns -w
@@ -343,7 +345,7 @@ NAME                       READY   STATUS             RESTARTS
 coredns-7d8f9c6b4-x9012    0/1     CrashLoopBackOff    3
 ```
 
-Ctrl+C para salir del watch.
+Pulsa Ctrl+C para salir. Si los pods siguen en `Running` y los logs del paso 5 no muestran `Loop ... detected`, continúa con la restauración del paso 6.
 
 Paso 5, diagnóstico paso a paso:
 
@@ -508,7 +510,7 @@ Si la aplicación usa un resolvedor que respeta `ndots:5`, los nombres con menos
 
 **Solución:**
 
-Para pods que hacen muchas llamadas a servicios externos, agregar un punto final al nombre de dominio en el código de la aplicación, `google.com.`, fuerza la resolución absoluta inmediata, o ajustar `dnsConfig` con un `ndots` menor si el pod usa `dnsPolicy: None`. No es un fallo de CoreDNS, es el comportamiento esperado del mecanismo de search domains combinado con ndots.
+Para pods que hacen muchas consultas externas, añade un punto final al nombre, como `google.com.`, para consultarlo como nombre absoluto. También puedes bajar `ndots` con `dnsConfig.options` y conservar `dnsPolicy: ClusterFirst`.
 
 ## 12. Entorno requerido
 
