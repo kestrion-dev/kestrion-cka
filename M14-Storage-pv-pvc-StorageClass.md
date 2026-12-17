@@ -443,15 +443,30 @@ Cada réplica del StatefulSet obtuvo su PROPIA PVC, nombrada con el patrón `<te
 
 Objetivo: diagnosticar tres causas distintas de un PVC en Pending, el escenario de troubleshooting más frecuente de este dominio.
 
-Paso 1, causa 1, access mode incompatible:
+Paso 1. Crea un PV con `ReadWriteOnce` y un PVC que solicite ese mismo volumen por nombre con `ReadWriteMany`.
 
 ```bash exec
 kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-modo-prueba
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: manual
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /mnt/datos-modo-prueba
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: pvc-problema-1
 spec:
+  volumeName: pv-modo-prueba
   accessModes:
   - ReadWriteMany
   storageClassName: manual
@@ -474,10 +489,10 @@ kubectl describe pvc pvc-problema-1
 
 ```text output
 Events:
-  Warning  FailedBinding  no persistent volumes available for this claim and no storage class is set
+  Warning  VolumeMismatch  Cannot bind to requested volume "pv-modo-prueba": incompatible accessMode
 ```
 
-Diagnóstico: `pv-estatico` fue eliminado en 7.5, y ningún otro PV con `storageClassName: manual` ofrece `ReadWriteMany`; hostPath, además, nunca soporta RWX de forma nativa.
+El controlador comprueba el PV indicado en `volumeName`. El volumen ofrece `ReadWriteOnce` y el PVC pide `ReadWriteMany`, así que el enlace queda pendiente.
 
 Paso 2, causa 2, storageClassName inexistente:
 
@@ -541,6 +556,7 @@ Paso 4, corregir cada caso según su causa real:
 
 ```bash exec
 kubectl delete pvc pvc-problema-1 pvc-problema-2 pvc-problema-3
+kubectl delete pv pv-modo-prueba
 
 kubectl apply -f - <<'EOF'
 apiVersion: v1

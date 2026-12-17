@@ -1287,6 +1287,10 @@ Cada hallazgo se documentará antes de ampliar el trabajo. Ejecutar esta fase re
 - El propietario reprodujo `CrashLoopBackOff` con `forward . 10.96.0.10`, confirmó `plugin/loop` en los logs y recuperó ambas réplicas al restaurar el Corefile. Una prueba anterior con el mismo `forward` dejó los pods en `Running`, así que el fallo es un resultado posible.
 - En ambas versiones de M13 se aclaró el uso del FQDN con BusyBox, el ajuste de `ndots` con `ClusterFirst` y el resultado variable del laboratorio.
 
+### 2026-12-17 — Modos de acceso en M14
+
+- El caso 1 del laboratorio guiado usa un PV RWO y un PVC RWX para mostrar `VolumeMismatch`, confirmado en el laboratorio del propietario. Actualizadas ambas versiones.
+
 ### Estado para continuar
 
 V2 en producción. Último commit local de `main`: `7fb08f4` (2026-09-15), coincidente con la referencia local `origin/main`. Arquitectura completa y verificada, Cloudflare confirmado operativo en la revisión de septiembre. Pendiente: revisar los usos de `crictl` sin `sudo` en M02, M03, M15 y M16 (ver nota arriba); seguir con la revisión práctica de M06 en curso y del resto de módulos si el propietario encuentra más discrepancias al estudiar.
