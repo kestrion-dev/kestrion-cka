@@ -142,6 +142,25 @@ kubectl run dns-client --image=busybox --restart=Never -n dns-lab -- sleep 3600
 
 ```bash exec
 kubectl exec -n dns-lab dns-client -- nslookup web-dns
+```
+
+Una salida abreviada del laboratorio muestra tanto la IP del Service como los sufijos que no resolvieron.
+
+```text output
+Server:    10.96.0.10
+Address:   10.96.0.10:53
+
+** server can't find web-dns.cluster.local: NXDOMAIN
+** server can't find web-dns.svc.cluster.local: NXDOMAIN
+
+Name:   web-dns.dns-lab.svc.cluster.local
+Address: 10.106.99.216
+command terminated with exit code 1
+```
+
+El nombre corto resuelve gracias al sufijo `dns-lab.svc.cluster.local`. El `nslookup` de BusyBox puede devolver código `1` por las consultas a otros sufijos aunque muestre la IP correcta. Con el nombre completo puedes consultar directamente el registro del Service.
+
+```bash exec
 kubectl exec -n dns-lab dns-client -- nslookup web-dns.dns-lab.svc.cluster.local
 ```
 
@@ -150,16 +169,16 @@ Server:    10.96.0.10
 Address:   10.96.0.10:53
 
 Name:   web-dns.dns-lab.svc.cluster.local
-Address: 10.96.77.3
-
-Server:    10.96.0.10
-Address:   10.96.0.10:53
-
-Name:   web-dns.dns-lab.svc.cluster.local
-Address: 10.96.77.3
+Address: 10.106.99.216
 ```
 
-Ambas resuelven al mismo resultado; el nombre corto funciona gracias a los search domains.
+Para comprobar el acceso HTTP al Service con el nombre corto, usa `wget` desde el mismo pod.
+
+```bash exec
+kubectl exec -n dns-lab dns-client -- wget -qO- http://web-dns
+```
+
+Si aparece `Welcome to nginx!`, el cliente resolvió el nombre y llegó al backend por HTTP.
 
 ### 7.3 Ver el resolv.conf real de un pod
 
@@ -173,7 +192,7 @@ search dns-lab.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-El valor `ndots:5` explica por qué una consulta a un dominio externo, como `google.com`, con un solo punto, menos de 5, prueba primero cada search domain antes de intentarse como nombre absoluto, agregando latencia perceptible en aplicaciones que hacen muchas llamadas a servicios externos.
+Con un resolvedor que respeta `ndots:5`, un nombre con menos de cinco puntos, como `google.com`, se prueba primero con los sufijos de búsqueda. El `nslookup` de BusyBox del laboratorio consulta directamente los nombres que ya contienen un punto.
 
 ### 7.4 Ver y editar el Corefile
 
@@ -217,9 +236,14 @@ Agregar un dominio personalizado que reenvíe hacia un servidor DNS interno espe
 kubectl edit configmap coredns -n kube-system
 ```
 
-Dentro del editor, agregar un bloque nuevo antes del cierre del bloque `.:53`:
+Dentro de `Corefile: |`, añade `interno.corp:53` después de la llave que cierra `.:53`, con la misma indentación. Sustituye `10.0.0.53` por la IP del servidor DNS que resuelve `interno.corp` en tu laboratorio.
 
 ```text reference
+data:
+  Corefile: |
+    .:53 {
+        # Conserva aquí toda la configuración existente.
+    }
     interno.corp:53 {
         forward . 10.0.0.53
     }
@@ -243,21 +267,21 @@ kubectl exec -n dns-lab-otro cliente-cruzado -- nslookup web-dns
 ```
 
 ```text output
-** server can't find web-dns: NXDOMAIN
+** server can't find web-dns.dns-lab-otro.svc.cluster.local: NXDOMAIN
 ```
 
-Falla porque el search domain de este pod es `dns-lab-otro.svc.cluster.local`, no `dns-lab.svc.cluster.local`; el nombre corto solo funciona dentro del mismo namespace.
+La búsqueda de `web-dns` usa el sufijo del namespace del cliente, `dns-lab-otro.svc.cluster.local`. El Service está en `dns-lab`.
+
+El `nslookup` de BusyBox consulta `web-dns.dns-lab` tal cual porque contiene un punto. Usa el nombre completo del Service.
 
 ```bash exec
-kubectl exec -n dns-lab-otro cliente-cruzado -- nslookup web-dns.dns-lab
+kubectl exec -n dns-lab-otro cliente-cruzado -- nslookup web-dns.dns-lab.svc.cluster.local
 ```
 
 ```text output
 Name:   web-dns.dns-lab.svc.cluster.local
-Address: 10.96.77.3
+Address: 10.106.99.216
 ```
-
-Con el namespace incluido explícitamente, resuelve sin problema, sin necesitar el FQDN completo.
 
 ### 7.6 DNS para StatefulSet headless
 
@@ -360,9 +384,9 @@ Respuesta: ClusterFirst, el valor por defecto, usa CoreDNS como resolutor princi
 
 **Pregunta 3**
 
-Un pod en el namespace A intenta resolver `mi-servicio`, que existe en el namespace B. ¿Por qué falla, y cómo se corrige sin usar el FQDN completo?
+Un pod en el namespace `a` intenta resolver `mi-servicio`, que existe en el namespace `b`. ¿Por qué falla y cómo se corrige con el `nslookup` de BusyBox?
 
-Respuesta: falla porque los search domains automáticos del pod solo incluyen su propio namespace, A. Se corrige usando `mi-servicio.B`, que sí resuelve correctamente sin necesitar el FQDN completo con `.svc.cluster.local`.
+Respuesta: el nombre corto se busca en el namespace `a`. Con BusyBox usa `mi-servicio.b.svc.cluster.local`. La forma `mi-servicio.b` funciona con resolvedores que añaden el sufijo `svc.cluster.local`.
 
 **Pregunta 4**
 
@@ -384,14 +408,14 @@ Tarea:
 
 1. Crea el namespace dns-cronometrado con un Deployment app-dns, imagen nginx:1.25, y un Service en el puerto 80.
 2. Crea un segundo namespace dns-cronometrado-b con un pod cliente, imagen busybox, comando sleep 3600.
-3. Desde el cliente del segundo namespace, resuelve el nombre del Service del primer namespace usando la forma más corta posible, y guarda el resultado en /tmp/resolucion-corta.txt.
+3. Desde el cliente del segundo namespace, consulta el FQDN del Service con `nslookup` y guarda el resultado en `/tmp/resolucion-dns.txt`.
 4. Guarda en /tmp/resolv-conf.txt el contenido completo de /etc/resolv.conf del pod cliente.
 5. Guarda en /tmp/coredns-replicas.txt el número de réplicas READY del Deployment coredns.
 
 Criterios de éxito:
 
 ```bash exec
-cat /tmp/resolucion-corta.txt
+cat /tmp/resolucion-dns.txt
 cat /tmp/resolv-conf.txt
 cat /tmp/coredns-replicas.txt
 ```
@@ -406,7 +430,7 @@ kubectl expose deployment app-dns --port=80 -n dns-cronometrado
 kubectl create namespace dns-cronometrado-b
 kubectl run cliente --image=busybox --restart=Never -n dns-cronometrado-b -- sleep 3600
 
-kubectl exec -n dns-cronometrado-b cliente -- nslookup app-dns.dns-cronometrado > /tmp/resolucion-corta.txt
+kubectl exec -n dns-cronometrado-b cliente -- nslookup app-dns.dns-cronometrado.svc.cluster.local > /tmp/resolucion-dns.txt
 
 kubectl exec -n dns-cronometrado-b cliente -- cat /etc/resolv.conf > /tmp/resolv-conf.txt
 
@@ -436,7 +460,7 @@ kubectl get pods -n kube-system -l k8s-app=kube-dns
 Confirmar que los pods de CoreDNS están Running; si están en CrashLoopBackOff, seguir el procedimiento del laboratorio guiado de este módulo.
 
 ```bash exec
-kubectl exec -n dns-lab dns-client -- nslookup kubernetes.default
+kubectl exec -n dns-lab dns-client -- nslookup kubernetes.default.svc.cluster.local
 ```
 
 Probar la resolución de un nombre conocido y estable, el Service del propio apiserver, para descartar un problema general de red frente a un problema específico de un Service concreto.
@@ -471,7 +495,7 @@ kubectl exec -n dns-lab dns-client -- cat /etc/resolv.conf | grep ndots
 options ndots:5
 ```
 
-Con `ndots:5`, cualquier nombre con menos de 5 puntos, prácticamente cualquier dominio externo normal, se intenta primero contra cada uno de los search domains del cluster, generando varias consultas fallidas antes de probarlo como nombre absoluto.
+Si la aplicación usa un resolvedor que respeta `ndots:5`, los nombres con menos de cinco puntos se prueban con los sufijos de búsqueda antes de consultarlos como nombres absolutos. Eso puede añadir consultas fallidas.
 
 **Solución:**
 

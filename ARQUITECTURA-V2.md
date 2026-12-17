@@ -1275,6 +1275,13 @@ Cada hallazgo se documentará antes de ampliar el trabajo. Ejecutar esta fase re
 - Caso 1 de troubleshooting: usa `ingress-multipath` (`ingress-tienda` se borra en el lab guiado); retirada la afirmación falsa de hosts case-sensitive (probado: host y path en mayúsculas dan 200 con `rewrite-target`).
 - Pendiente de revisar en M11: lab cronometrado sin ejecutar, `gateway-tls` sin probar, nota de retiro de ingress-nginx. Sin commit.
 
+### 2026-12-16 — Resolución por nombre corto en M13
+
+- Las dos versiones del punto 7.2 muestran la salida de BusyBox con `NXDOMAIN` y código `1`, y la prueba HTTP con `wget` confirmada en el laboratorio.
+- El punto 7.4 muestra `interno.corp:53` como bloque independiente de `.:53` en ambas versiones.
+- El punto 7.5 usa el FQDN para la consulta entre namespaces con BusyBox en ambas versiones.
+- Alineados el checkpoint, el laboratorio cronometrado y troubleshooting con el uso del FQDN en BusyBox.
+
 ### Estado para continuar
 
 V2 en producción. Último commit local de `main`: `7fb08f4` (2026-09-15), coincidente con la referencia local `origin/main`. Arquitectura completa y verificada, Cloudflare confirmado operativo en la revisión de septiembre. Pendiente: revisar los usos de `crictl` sin `sudo` en M02, M03, M15 y M16 (ver nota arriba); seguir con la revisión práctica de M06 en curso y del resto de módulos si el propietario encuentra más discrepancias al estudiar.
