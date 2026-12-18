@@ -20,7 +20,7 @@ Parte del 30% del examen dedicado a troubleshooting. Preguntas típicas:
 - Un nodo aparece NotReady, diagnostica la causa exacta y corrígela.
 - Pods nuevos quedan atascados en ContainerCreating en un nodo específico, diagnostica el CNI.
 - Dos pods en nodos distintos no pueden comunicarse entre sí, diagnostica la conectividad.
-- Un nodo evictúa pods inesperadamente, identifica la condición de presión responsable.
+- Un nodo expulsa pods inesperadamente. Identifica la condición de presión responsable.
 - Un Service responde desde algunos nodos pero no desde otros, diagnostica kube-proxy.
 
 ## 3. Prerrequisitos
@@ -241,7 +241,7 @@ Confirmar que ninguna regla de firewall del sistema operativo, fuera del control
 
 Si falta la ruta, reiniciar calico-node en ambos nodos suele forzar una resincronización completa de rutas. Si el bloqueo es de un firewall del sistema operativo, corregir esa regla directamente, fuera del alcance de cualquier objeto de Kubernetes.
 
-### Caso 5: nodo evictúa pods por presión de disco
+### Caso 5: el nodo expulsa pods por presión de disco
 
 **Síntoma:**
 
@@ -267,7 +267,7 @@ Confirmar el espacio real disponible en el nodo.
 kubectl get pods -o wide --field-selector spec.nodeName=cka-worker1 -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.qosClass}{"\n"}{end}'
 ```
 
-Conexión con M08: bajo DiskPressure, igual que bajo MemoryPressure, el kubelet evictúa primero los pods BestEffort, luego Burstable, dejando Guaranteed para el final, el mismo orden de QoS ya explicado ahí.
+Conexión con M08: bajo DiskPressure, igual que bajo MemoryPressure, el kubelet expulsa primero los pods BestEffort, luego Burstable, dejando Guaranteed para el final, el mismo orden de QoS ya explicado ahí.
 
 **Solución:**
 
@@ -341,7 +341,7 @@ Respuesta: `ip route`, ejecutado en el nodo origen, para confirmar si existe la 
 
 **Pregunta 4**
 
-Bajo presión de disco, ¿qué pods evictúa primero el kubelet?
+Bajo presión de disco, ¿qué pods expulsa primero el kubelet?
 
 Respuesta: los de clase QoS BestEffort primero, luego Burstable, dejando Guaranteed como último recurso, el mismo orden explicado en M08 para presión de memoria.
 
